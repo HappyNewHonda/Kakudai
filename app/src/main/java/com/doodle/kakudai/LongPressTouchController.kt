@@ -34,6 +34,8 @@ class LongPressTouchController(
     var triggerTapEnabled = true
     var isEnabled = false
         private set
+    @Volatile var lastTouchDescription: String = "未受信"
+        private set
     val isMagnifying: Boolean get() = phase == Phase.MAGNIFYING
 
     private val handler = Handler(Looper.getMainLooper())
@@ -113,6 +115,7 @@ class LongPressTouchController(
     }
 
     private fun handle(e: MotionEvent) {
+        lastTouchDescription = "${MotionEvent.actionToString(e.actionMasked)} phase=$phase x=${e.x.toInt()} y=${e.y.toInt()}"
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 cancelTimers()
