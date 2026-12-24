@@ -21,7 +21,15 @@ class MagnifierService : AccessibilityService(),
     companion object {
         @Volatile var isRunning = false
             private set
+        @Volatile private var instance: MagnifierService? = null
+
+        /** 設定画面の診断表示用。前面アプリの履歴を含むため、対象アプリから戻っても確認できる。 */
+        fun diagnosticSnapshot(): String =
+            instance?.buildDiagnosticSnapshot() ?: "サービスが接続されていません"
     }
+
+    private val foregroundHistory = ArrayDeque<String>()
+    private var lastLongPressResult: String = "未実施"
 
     private class Frame(
         val cx: Float, val cy: Float,
@@ -114,6 +122,7 @@ class MagnifierService : AccessibilityService(),
             )
             connected = true
             isRunning = true
+            instance = this
             PinchZoom.current = pinch
             applySettings()
             tracker.evaluateNow()
@@ -151,6 +160,12 @@ class MagnifierService : AccessibilityService(),
 
     private fun onForegroundChanged(st: ForegroundState) {
         foreground = st
+        val time = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.JAPAN).format(java.util.Date())
+        foregroundHistory.addFirst(
+            "$time pkg=${st.pkg ?: "null"} ime=${st.imeVisible} " +
+                "target=${st.pkg != null && st.pkg in settings.targetPackages}"
+        )
+        while (foregroundHistory.size > 8) foregroundHistory.removeLast()
         val pkg = st.pkg
         if (pkg != null && pkg != packageName && pkg != homePkg) RecentApps.add(this, pkg)
         updateLongPress()
@@ -325,7 +340,11 @@ class MagnifierService : AccessibilityService(),
         mapper.refresh()
         return areaRect().contains(x, y)
     }
-    override fun onLongPressStart(x: Float, y: Float) = beginMagnify(x, y)
+    override fun onLongPressStart(x: Float, y: Float): Boolean {
+        val ok = beginMagnify(x, y)
+        lastLongPressResult = if (ok) "開始成功 x=${x.toInt()} y=${y.toInt()}" else "開始失敗 x=${x.toInt()} y=${y.toInt()}"
+        return ok
+    }
     override fun onLongPressMove(x: Float, y: Float) = moveMagnify(x, y)
     override fun onLongPressEnd() = endMagnify()
     override fun onTriggerTapped() = toggleLongPress()
@@ -356,7 +375,25 @@ class MagnifierService : AccessibilityService(),
         super.onDestroy()
     }
 
+    private fun buildDiagnosticSnapshot(): String {
+        val pkg = foreground.pkg
+        return buildString {
+            appendLine("前面アプリ: ${pkg ?: "null"}")
+            appendLine("対象アプリ一致: ${pkg != null && pkg in settings.targetPackages}")
+            appendLine("対象アプリ一覧: ${settings.targetPackages.joinToString().ifEmpty { "未選択" }}")
+            appendLine("キーボード表示中判定: ${foreground.imeVisible}")
+            appendLine("長押し設定: ${if (settings.longPressEnabled) "オン" else "オフ"}")
+            appendLine("長押し有効化中: ${if (::longPress.isInitialized) longPress.isEnabled else false}")
+            appendLine("最後のタッチ: ${if (::longPress.isInitialized) longPress.lastTouchDescription else "未受信"}")
+            appendLine("最後の長押し: $lastLongPressResult")
+            appendLine("前面アプリ履歴:")
+            if (foregroundHistory.isEmpty()) appendLine("  なし")
+            else foregroundHistory.forEach { appendLine("  $it") }
+        }.trimEnd()
+    }
+
     private fun teardown() {
+        if (instance === this) instance = null
         if (!connected) return
         connected = false
         isRunning = false
