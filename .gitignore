@@ -14,3 +14,8 @@ code_bundle.txt
 concat-files.ps1
 ファイル結合.bat
 *.kt.txt
+
+# Build outputs (APKはGitHub Releasesで配布)
+app/release/
+*.apk
+*.aab
