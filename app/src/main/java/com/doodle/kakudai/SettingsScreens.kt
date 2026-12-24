@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 interface SettingsActions {
     fun openAccessibility()
@@ -98,6 +99,7 @@ private fun HomeTab(
     onChange: (MagnifierSettings) -> Unit, a: SettingsActions,
 ) {
     StatusCard(running, a)
+    DiagnosticsCard()
 
     SectionCard("クイック設定", icon = Icons.Default.Star, initiallyExpanded = true) {
         SwitchRow("長押しで拡大", targetSummary(s, a), s.longPressEnabled) {
@@ -135,6 +137,28 @@ private fun HomeTab(
                 TextButton(onClick = { clipboard.setText(AnnotatedString(error)) }) { Text("コピー") }
                 TextButton(onClick = a::clearError) { Text("消去") }
             }
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticsCard() {
+    var text by remember { mutableStateOf(MagnifierService.diagnosticSnapshot()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            text = MagnifierService.diagnosticSnapshot()
+            delay(500)
+        }
+    }
+    SectionCard(
+        "診断",
+        subtitle = "長押しが効かないアプリの確認用",
+        icon = Icons.Default.Info,
+        initiallyExpanded = true,
+    ) {
+        Hint("対象アプリを開いて長押しを試したあと、この画面に戻ると履歴で確認できます。")
+        SelectionContainer {
+            Text(text, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace))
         }
     }
 }
