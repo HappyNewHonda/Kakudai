@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">押下拡大鏡</string>
+    <string name="service_label">押下拡大鏡</string>
+    <string name="service_description">画面左下のボタン、または指定したアプリでの長押しで、押している間だけ指の位置を拡大表示します。長押しを検出するため、指定アプリが前面にある間だけタッチ操作を一時的に受け取り、通常の操作はそのままアプリへ渡します。</string>
+</resources>
