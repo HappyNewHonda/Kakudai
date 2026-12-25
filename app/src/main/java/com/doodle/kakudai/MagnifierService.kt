@@ -22,6 +22,7 @@ class MagnifierService : AccessibilityService(),
         @Volatile var isRunning = false
             private set
         @Volatile private var instance: MagnifierService? = null
+        private const val SUGGEST_AFTER_USES = 2
 
         /** 設定画面の診断表示用。前面アプリの履歴を含むため、対象アプリから戻っても確認できる。 */
         fun diagnosticSnapshot(): String =
@@ -43,6 +44,7 @@ class MagnifierService : AccessibilityService(),
     private lateinit var overlay: TriggerButtonOverlay
     private lateinit var lens: LensOverlay
     private lateinit var areaPreview: AreaPreviewOverlay
+    private lateinit var suggestion: TargetSuggestionOverlay
     private lateinit var tracker: ForegroundAppTracker
     private lateinit var longPress: LongPressTouchController
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -57,6 +59,7 @@ class MagnifierService : AccessibilityService(),
     private var gestureStartY = 0f
     private var lastAreaKey = -1L
     private var lastMoveKey = -1L
+    private var pendingSuggestionPkg: String? = null
 
     private var liveScale: Float? = null
     private var lastFingerX = 0f
@@ -106,6 +109,18 @@ class MagnifierService : AccessibilityService(),
             overlay = TriggerButtonOverlay(this, this)
             lens = LensOverlay(this)
             areaPreview = AreaPreviewOverlay(this)
+            suggestion = TargetSuggestionOverlay(
+                this,
+                onAdd = { pkg ->
+                    SettingsStore.save(
+                        this,
+                        SettingsStore.load(this).let { it.copy(targetPackages = it.targetPackages + pkg) },
+                    )
+                    TargetSuggestionStore.resetUse(this, pkg)
+                },
+                onLater = { pkg -> TargetSuggestionStore.resetUse(this, pkg) },
+                onNever = { pkg -> TargetSuggestionStore.dismiss(this, pkg) },
+            )
             longPress = LongPressTouchController(this, this)
             tracker = ForegroundAppTracker(this) { onForegroundChanged(it) }
             homePkg = runCatching {
@@ -167,6 +182,7 @@ class MagnifierService : AccessibilityService(),
         )
         while (foregroundHistory.size > 8) foregroundHistory.removeLast()
         val pkg = st.pkg
+        if (::suggestion.isInitialized) suggestion.hideIfDifferent(pkg)
         if (pkg != null && pkg != packageName && pkg != homePkg) RecentApps.add(this, pkg)
         updateLongPress()
         refreshButtonVisibility()
@@ -328,9 +344,49 @@ class MagnifierService : AccessibilityService(),
     }
 
     // ---- ボタン ----
-    override fun onTriggerDown(rawX: Float, rawY: Float) = beginMagnify(rawX, rawY)
+    override fun onTriggerDown(rawX: Float, rawY: Float): Boolean {
+        val ok = beginMagnify(rawX, rawY)
+        pendingSuggestionPkg = if (ok) suggestionCandidate() else null
+        return ok
+    }
     override fun onTriggerMove(rawX: Float, rawY: Float) = moveMagnify(rawX, rawY)
-    override fun onTriggerEnd() = endMagnify()
+    override fun onTriggerEnd() {
+        endMagnify()
+        maybeShowSuggestion()
+    }
+
+    /**
+     * 対象外アプリでボタン拡大を繰り返し使ったら、対象アプリへの追加を提案する。
+     * ピッコマが対象未選択で長押しが効かなかった問題の再発防止。
+     */
+    private fun suggestionCandidate(): String? {
+        if (!settings.longPressEnabled) return null
+        val pkg = foreground.pkg ?: return null
+        if (pkg == packageName || pkg == homePkg) return null
+        if (pkg in settings.targetPackages) return null
+        if (TargetSuggestionStore.isDismissed(this, pkg)) return null
+        // ランチャーから起動できる通常アプリだけを対象にする（システムUI等を除く）
+        if (packageManager.getLaunchIntentForPackage(pkg) == null) return null
+        return pkg
+    }
+
+    private fun maybeShowSuggestion() {
+        val pkg = pendingSuggestionPkg ?: return
+        pendingSuggestionPkg = null
+        if (foreground.pkg != pkg) return
+        val uses = TargetSuggestionStore.incrementUse(this, pkg)
+        if (uses < SUGGEST_AFTER_USES) return
+        TargetSuggestionStore.resetUse(this, pkg)
+        val label = runCatching {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        }.getOrDefault(pkg)
+        // 拡大終了直後の表示を避けて少し待つ
+        mainHandler.postDelayed({
+            if (connected && foreground.pkg == pkg && pkg !in settings.targetPackages) {
+                suggestion.show(pkg, label)
+            }
+        }, 350)
+    }
     override fun onTriggerTap() = toggleLongPress()
 
     // ---- 長押し ----
@@ -402,6 +458,7 @@ class MagnifierService : AccessibilityService(),
         runCatching { overlay.cancelGesture() }
         runCatching { lens.hide() }
         runCatching { areaPreview.hide() }
+        runCatching { suggestion.hide() }
         runCatching { engine.stop() }
         runCatching { overlay.hide() }
         SettingsStore.prefs(this).unregisterOnSharedPreferenceChangeListener(prefsListener)
