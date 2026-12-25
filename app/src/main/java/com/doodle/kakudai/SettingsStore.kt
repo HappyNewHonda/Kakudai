@@ -202,3 +202,52 @@ object RecentApps {
         prefs(context).edit().putString(KEY, list.joinToString("\n")).apply()
     }
 }
+
+/** 対象アプリ追加提案の状態（利用回数と「表示しない」アプリ） */
+object TargetSuggestionStore {
+    private const val PREFS = "kakudai_suggestion"
+    private const val KEY_COUNTS = "counts"
+    private const val KEY_DISMISSED = "dismissed"
+
+    private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun counts(c: Context): MutableMap<String, Int> =
+        (prefs(c).getString(KEY_COUNTS, "") ?: "")
+            .split("\n")
+            .mapNotNull { line ->
+                val i = line.lastIndexOf('=')
+                if (i <= 0) null else line.substring(0, i) to (line.substring(i + 1).toIntOrNull() ?: 0)
+            }
+            .toMap()
+            .toMutableMap()
+
+    private fun saveCounts(c: Context, counts: Map<String, Int>) {
+        prefs(c).edit()
+            .putString(KEY_COUNTS, counts.entries.joinToString("\n") { "${it.key}=${it.value}" })
+            .apply()
+    }
+
+    /** 対象外アプリでボタン拡大を使った回数を増やし、合計を返す */
+    fun incrementUse(context: Context, pkg: String): Int {
+        val map = counts(context)
+        val next = (map[pkg] ?: 0) + 1
+        map[pkg] = next
+        saveCounts(context, map)
+        return next
+    }
+
+    fun resetUse(context: Context, pkg: String) {
+        val map = counts(context)
+        if (map.remove(pkg) != null) saveCounts(context, map)
+    }
+
+    fun isDismissed(context: Context, pkg: String): Boolean =
+        pkg in (prefs(context).getStringSet(KEY_DISMISSED, emptySet()) ?: emptySet())
+
+    fun dismiss(context: Context, pkg: String) {
+        val set = (prefs(context).getStringSet(KEY_DISMISSED, emptySet()) ?: emptySet()).toMutableSet()
+        set += pkg
+        prefs(context).edit().putStringSet(KEY_DISMISSED, set).apply()
+        resetUse(context, pkg)
+    }
+}
