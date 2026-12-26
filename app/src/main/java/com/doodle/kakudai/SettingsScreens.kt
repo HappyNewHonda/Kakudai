@@ -99,15 +99,20 @@ private fun HomeTab(
     onChange: (MagnifierSettings) -> Unit, a: SettingsActions,
 ) {
     StatusCard(running, a)
-    DiagnosticsCard()
 
-    SectionCard("クイック設定", icon = Icons.Default.Star, initiallyExpanded = true) {
-        SwitchRow("長押しで拡大", targetSummary(s, a), s.longPressEnabled) {
+    SectionCard("よく使う設定", icon = Icons.Default.Star, initiallyExpanded = true) {
+        SwitchRow("長押しで拡大", null, s.longPressEnabled) {
             onChange(s.copy(longPressEnabled = it))
         }
-        SubLabel("拡大方式")
-        SegmentedChoice(MODE_OPTIONS, s.mode) { onChange(s.copy(mode = it)) }
+        ListItem(
+            headlineContent = { Text("対象アプリ") },
+            supportingContent = { Text(targetSummary(s, a)) },
+            trailingContent = { Icon(Icons.Default.KeyboardArrowRight, contentDescription = null) },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            modifier = Modifier.clickable { a.openAppPicker() },
+        )
         FloatSlider("倍率", s.scale, 1f..8f, 0.5f, { "${fmt1(it)} 倍" }) { onChange(s.copy(scale = it)) }
+        Hint("拡大方式や細かい調整は下のタブにあります。")
     }
 
     SectionCard("使い方", icon = Icons.Default.Info) {
@@ -120,6 +125,8 @@ private fun HomeTab(
         Hint("ユーザー補助の設定 → 押下拡大鏡 → ショートカットで「音量キーを長押し」を有効にすると、音量の上下を3秒押し続けるだけでサービスを停止できます。")
         TextButton(onClick = a::openAccessibility) { Text("ユーザー補助の設定を開く") }
     }
+
+    DiagnosticsCard()
 
     SectionCard(
         "エラー記録",
@@ -154,7 +161,6 @@ private fun DiagnosticsCard() {
         "診断",
         subtitle = "長押しが効かないアプリの確認用",
         icon = Icons.Default.Info,
-        initiallyExpanded = true,
     ) {
         Hint("対象アプリを開いて長押しを試したあと、この画面に戻ると履歴で確認できます。")
         SelectionContainer {
@@ -225,25 +231,23 @@ private fun MagnifyTab(s: MagnifierSettings, onChange: (MagnifierSettings) -> Un
     }
 
     val isLens = s.mode == MagnifierMode.LENS
-    SectionCard(
+    if (isLens) SectionCard(
         "レンズの位置と大きさ",
-        subtitle = if (isLens) "${s.lensSizeDp}dp・基準：${if (s.lensAnchor == LensAnchor.FINGER) "指" else "拡大する点"}"
-        else "レンズモードでのみ使用",
+        subtitle = "${s.lensSizeDp}dp・基準：${if (s.lensAnchor == LensAnchor.FINGER) "指" else "拡大する点"}",
         icon = Icons.Default.Build,
     ) {
-        if (!isLens) Hint("拡大方式が「レンズ」のときに使われます。")
         SubLabel("レンズの基準")
         SegmentedChoice(
             listOf(LensAnchor.FINGER to "指", LensAnchor.FOCUS to "拡大する点"),
             s.lensAnchor,
         ) { onChange(s.copy(lensAnchor = it)) }
-        Hint("「拡大する点」にして位置のずれを0にすると、拡大している場所にそのままレンズが出ます。操作タブの「指の動かし方」と組み合わせると、指と重なりません。")
+        Hint("「拡大する点」＋位置のずれ0で、拡大している場所にそのままレンズが出ます。")
         IntSlider("位置 左右", s.lensOffsetXDp, -300..300, step = 5, format = dpFmt) { onChange(s.copy(lensOffsetXDp = it)) }
         IntSlider("位置 上下", s.lensOffsetYDp, -500..500, step = 5, format = dpFmt) { onChange(s.copy(lensOffsetYDp = it)) }
         IntSlider("大きさ", s.lensSizeDp, 80..480, step = 10, format = dpFmt) { onChange(s.copy(lensSizeDp = it)) }
     }
 
-    SectionCard(
+    if (isLens) SectionCard(
         "レンズの見た目",
         subtitle = "${if (s.lensShape == LensShape.CIRCLE) "円形" else "角丸"}・枠 ${s.frameWidthDp}dp・${FRAME_COLOR_NAMES[s.frameColorIndex]}",
         icon = Icons.Default.Create,
@@ -288,7 +292,7 @@ private fun TouchTab(s: MagnifierSettings, onChange: (MagnifierSettings) -> Unit
         }
         SwitchRow(
             "キーボード表示中は無効",
-            "文字入力（フリック）を妨げないよう、キーボードが出ている間は長押し拡大を止めます",
+            "文字入力を妨げないようにします",
             s.longPressSuppressWithIme,
         ) { onChange(s.copy(longPressSuppressWithIme = it)) }
     }
@@ -298,7 +302,7 @@ private fun TouchTab(s: MagnifierSettings, onChange: (MagnifierSettings) -> Unit
         subtitle = "左 ${s.areaLeftPct}〜右 ${s.areaRightPct}%・上 ${s.areaTopPct}〜下 ${s.areaBottomPct}%",
         icon = Icons.Default.Place,
     ) {
-        Hint("エリア外のタッチは遅れなくアプリへ渡されます。左下のボタンはエリアに関係なく使えます。")
+        Hint("エリア外のタッチはそのままアプリへ渡されます。")
         fun area(l: Int, t: Int, r: Int, b: Int) =
             onChange(s.copy(areaLeftPct = l, areaTopPct = t, areaRightPct = r, areaBottomPct = b))
         ChipRow(
@@ -332,7 +336,7 @@ private fun TouchTab(s: MagnifierSettings, onChange: (MagnifierSettings) -> Unit
         when (s.moveMode) {
             MoveMode.DIRECT -> Hint("指の位置をそのまま拡大します。")
             MoveMode.RANGE -> {
-                Hint("この範囲の中で指を動かすと、画面全体に対応します。範囲の端まで動かすと画面の端を拡大するので、指が画面の端に重なりません。")
+                Hint("範囲の中で指を動かすと、画面全体に対応します。指が画面の端に重なりません。")
                 fun mv(l: Int, t: Int, r: Int, b: Int) =
                     onChange(s.copy(moveLeftPct = l, moveTopPct = t, moveRightPct = r, moveBottomPct = b))
                 ChipRow(
