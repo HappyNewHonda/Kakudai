@@ -31,6 +31,7 @@ class MagnifierService : AccessibilityService(),
 
     private val foregroundHistory = ArrayDeque<String>()
     private var lastLongPressResult: String = "未実施"
+    private var lastSuggestionResult: String = "未実施"
 
     private class Frame(
         val cx: Float, val cy: Float,
@@ -360,13 +361,22 @@ class MagnifierService : AccessibilityService(),
      * ピッコマが対象未選択で長押しが効かなかった問題の再発防止。
      */
     private fun suggestionCandidate(): String? {
-        if (!settings.longPressEnabled) return null
-        val pkg = foreground.pkg ?: return null
-        if (pkg == packageName || pkg == homePkg) return null
-        if (pkg in settings.targetPackages) return null
-        if (TargetSuggestionStore.isDismissed(this, pkg)) return null
-        // ランチャーから起動できる通常アプリだけを対象にする（システムUI等を除く）
-        if (packageManager.getLaunchIntentForPackage(pkg) == null) return null
+        val pkg = foreground.pkg
+        val reason = when {
+            !settings.longPressEnabled -> "長押し設定がオフ"
+            pkg == null -> "前面アプリ不明"
+            pkg == packageName -> "Kakudai自身"
+            pkg == homePkg -> "ホームアプリ"
+            pkg in settings.targetPackages -> "既に対象アプリ"
+            TargetSuggestionStore.isDismissed(this, pkg) -> "表示しない設定"
+            // ランチャーから起動できる通常アプリだけを対象にする（システムUI等を除く）
+            packageManager.getLaunchIntentForPackage(pkg) == null -> "ランチャー起動不可"
+            else -> null
+        }
+        if (reason != null) {
+            lastSuggestionResult = "提案なし（$reason）pkg=${pkg ?: "null"}"
+            return null
+        }
         return pkg
     }
 
@@ -375,6 +385,7 @@ class MagnifierService : AccessibilityService(),
         pendingSuggestionPkg = null
         if (foreground.pkg != pkg) return
         val uses = TargetSuggestionStore.incrementUse(this, pkg)
+        lastSuggestionResult = "利用回数 $uses/$SUGGEST_AFTER_USES pkg=$pkg"
         if (uses < SUGGEST_AFTER_USES) return
         TargetSuggestionStore.resetUse(this, pkg)
         val label = runCatching {
@@ -383,7 +394,10 @@ class MagnifierService : AccessibilityService(),
         // 拡大終了直後の表示を避けて少し待つ
         mainHandler.postDelayed({
             if (connected && foreground.pkg == pkg && pkg !in settings.targetPackages) {
+                lastSuggestionResult = "提案カード表示 pkg=$pkg"
                 suggestion.show(pkg, label)
+            } else {
+                lastSuggestionResult = "提案カード表示を中止 pkg=$pkg 前面=${foreground.pkg}"
             }
         }, 350)
     }
@@ -442,6 +456,10 @@ class MagnifierService : AccessibilityService(),
             appendLine("長押し有効化中: ${if (::longPress.isInitialized) longPress.isEnabled else false}")
             appendLine("最後のタッチ: ${if (::longPress.isInitialized) longPress.lastTouchDescription else "未受信"}")
             appendLine("最後の長押し: $lastLongPressResult")
+            appendLine("対象追加提案: $lastSuggestionResult")
+            appendLine("バージョン: " + runCatching {
+                packageManager.getPackageInfo(packageName, 0).versionName
+            }.getOrDefault("不明"))
             appendLine("前面アプリ履歴:")
             if (foregroundHistory.isEmpty()) appendLine("  なし")
             else foregroundHistory.forEach { appendLine("  $it") }
